@@ -91,3 +91,36 @@ def test_system_prompt_enforces_voice_and_grounding(base_env):
     assert "Mai" in prompt
     assert SEARCH_KNOWLEDGE in prompt
     assert "markdown" in prompt
+
+
+def test_piper_tts_factory_offline(base_env, monkeypatch):
+    import pipecat.services.piper.tts as piper_mod
+
+    monkeypatch.setattr(piper_mod, "download_voice", lambda *args, **kwargs: None)
+    monkeypatch.setattr(piper_mod.PiperVoice, "load", lambda *args, **kwargs: object())
+
+    cfg_default = load_config(
+        {**base_env, "TTS_PROVIDER": "piper", "TTS_VOICE": "marin", "TTS_SPEED": "1.25"}
+    )
+    tts_default = build_tts(cfg_default)
+    assert type(tts_default).__name__ == "PiperTTSService"
+    assert tts_default._settings.voice == "vi_VN-vais1000-medium"
+    assert tts_default._settings.length_scale == pytest.approx(0.8)
+
+    tts_custom = build_tts(
+        load_config(
+            {**base_env, "TTS_PROVIDER": "piper", "TTS_VOICE": "vi_VN-25hours_single-low"}
+        )
+    )
+    assert tts_custom._settings.voice == "vi_VN-25hours_single-low"
+
+
+def test_whisper_stt_factory_uses_cpu_int8(base_env, monkeypatch):
+    from pipecat.services.whisper.stt import WhisperSTTService
+
+    monkeypatch.setattr(WhisperSTTService, "_load", lambda self: None)
+    cfg = load_config({**base_env, "STT_PROVIDER": "whisper", "STT_MODEL": "small"})
+    stt = build_stt(cfg)
+    assert type(stt).__name__ == "WhisperSTTService"
+    assert stt._device == "cpu"
+    assert stt._compute_type == "int8"

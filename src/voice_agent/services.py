@@ -42,6 +42,16 @@ def build_stt(cfg: AgentConfig):
                 **_drop_empty(model=model, language=_language(cfg.language))
             ),
         )
+    if cfg.stt_provider == "whisper":
+        from pipecat.services.whisper.stt import WhisperSTTService
+
+        return WhisperSTTService(
+            device="cpu",
+            compute_type="int8",
+            settings=WhisperSTTService.Settings(
+                **_drop_empty(model=model, language=_language(cfg.language), no_speech_prob=0.7)
+            ),
+        )
     raise ValueError(f"STT provider không hỗ trợ: {cfg.stt_provider}")
 
 
@@ -94,6 +104,16 @@ def build_tts(cfg: AgentConfig):
             settings=CartesiaTTSService.Settings(
                 **_drop_empty(model=model, voice=cfg.tts_voice, language=_language(cfg.language))
             ),
+        )
+    if cfg.tts_provider == "piper":
+        from pipecat.services.piper.tts import PiperTTSService
+
+        voice = cfg.tts_voice if "_" in cfg.tts_voice else "vi_VN-vais1000-medium"
+        return PiperTTSService(
+            settings=PiperTTSService.Settings(
+                voice=voice,
+                length_scale=round(1.0 / cfg.tts_speed, 2),
+            )
         )
     raise ValueError(f"TTS provider không hỗ trợ: {cfg.tts_provider}")
 

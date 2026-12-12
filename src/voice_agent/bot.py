@@ -10,6 +10,7 @@ Mở:    http://localhost:7860/client
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 
@@ -25,12 +26,15 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.runner.types import RunnerArguments
 from pipecat.runner.utils import create_transport
+from pipecat.serializers.protobuf import ProtobufFrameSerializer
 from pipecat.transports.base_transport import BaseTransport, TransportParams
+from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.turns.user_mute.always_user_mute_strategy import AlwaysUserMuteStrategy
 from pipecat.workers.runner import WorkerRunner
 
 from .config import AgentConfig, load_config
 from .knowledge import KnowledgeBase
+from .observer import TurnLatencyObserver
 from .prompts import build_system_prompt
 from .services import build_llm, build_stt, build_tts, build_vad
 from .tools import SEARCH_KNOWLEDGE, knowledge_tool_schema, make_knowledge_handler
@@ -43,16 +47,19 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments, cfg: A
     kb = KnowledgeBase.from_file(cfg.knowledge_path)
     logger.info("Session {} | KB {} mục | {}", session_id, len(kb), cfg.summary())
 
-    stt = build_stt(cfg)
+    stt, tts, vad = await asyncio.gather(
+        asyncio.to_thread(build_stt, cfg),
+        asyncio.to_thread(build_tts, cfg),
+        asyncio.to_thread(build_vad, cfg),
+    )
     llm = build_llm(cfg, build_system_prompt(cfg))
-    tts = build_tts(cfg)
     llm.register_function(SEARCH_KNOWLEDGE, make_knowledge_handler(kb, cfg))
 
     context = LLMContext(tools=ToolsSchema(standard_tools=[knowledge_tool_schema()]))
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
-            vad_analyzer=build_vad(cfg),
+            vad_analyzer=vad,
             # Không cho chen ngang: tắt mic phía agent trong lúc bot đang nói.
             user_mute_strategies=[] if cfg.allow_interruptions else [AlwaysUserMuteStrategy()],
         ),
@@ -74,6 +81,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments, cfg: A
         pipeline,
         # enable_metrics: log TTFB/processing time của STT, LLM, TTS -> dùng cho bảng latency.
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+        observers=[TurnLatencyObserver(transcript)],
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
@@ -116,6 +124,12 @@ async def bot(runner_args: RunnerArguments):
     cfg.validate()
     transport_params = {
         "webrtc": lambda: TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+        "websocket": lambda: FastAPIWebsocketParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            add_wav_header=False,
+            serializer=ProtobufFrameSerializer(),
+        ),
     }
     transport = await create_transport(runner_args, transport_params)
     await run_bot(transport, runner_args, cfg)

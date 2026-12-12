@@ -74,3 +74,21 @@ def test_summary_never_leaks_api_key(base_env):
     rendered = repr(cfg) + str(cfg.summary())
     assert base_env["OPENAI_API_KEY"] not in rendered
     assert mask_secret("sk-replace_me") == "<chưa đặt>"
+
+
+def test_keyless_whisper_and_piper_only_require_llm_key(base_env):
+    env = {
+        **base_env,
+        "LLM_BASE_URL": "https://openrouter.ai/api/v1",
+        "LLM_MODEL": "openai/gpt-4.1-mini",
+        "STT_PROVIDER": "whisper",
+        "STT_MODEL": "small",
+        "TTS_PROVIDER": "piper",
+        "TTS_VOICE": "vi_VN-vais1000-medium",
+    }
+    cfg = load_config(env)
+    cfg.validate()
+    assert cfg.required_providers() == {"openai"}
+    summary = cfg.summary()
+    assert summary["stt"] == "whisper:small"
+    assert "piper:piper" in summary["tts"]
